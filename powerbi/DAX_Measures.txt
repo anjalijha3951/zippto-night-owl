@@ -1,0 +1,100 @@
+ZIPPTO NIGHT OWL — DAX MEASURES
+Create each measure in Power BI Desktop: Modeling > New measure, paste one block at a time.
+Relationships first (see build guide):
+  dim_customer[customer_id] 1 -> * fact_orders[customer_id]
+  dim_store[store_id]        1 -> * fact_orders[store_id]
+  dim_date[date]             1 -> * fact_orders[date]
+Slicers: dim_customer[city], fact_orders[hour_band], dim_date[week_since_launch], dim_customer[experiment_group]
+
+Orders = COUNTROWS ( fact_orders )
+
+GMV = SUM ( fact_orders[gmv] )
+
+Net GMV = SUM ( fact_orders[net_gmv] )
+
+Refunds = - SUM ( fact_orders[refund_gmv_linked] )
+
+Refund Rate % = DIVIDE ( [Refunds], [GMV] )
+
+AOV = DIVIDE ( [GMV], [Orders] )
+
+On-Time % = DIVIDE ( SUM ( fact_orders[on_time] ), [Orders] )
+
+Night Orders =
+CALCULATE ( [Orders], fact_orders[day_night] = "Night" )
+
+Day Orders =
+CALCULATE ( [Orders], fact_orders[day_night] = "Day" )
+
+Night Share % = DIVIDE ( [Night Orders], [Orders] )
+
+Net Revenue = SUM ( fact_orders[net_revenue] )
+
+Margin Pre-Store = SUM ( fact_orders[margin_pre_store] )
+
+Night Store Cost =
+VAR BandSelected = SELECTEDVALUE ( fact_orders[hour_band], "All" )
+VAR CitySelected = SELECTEDVALUE ( dim_customer[city], "All" )
+VAR WeekSelected = SELECTEDVALUE ( dim_date[week_since_launch], 0 )
+VAR GroupSelected = SELECTEDVALUE ( dim_customer[experiment_group], "All" )
+VAR Stores = IF ( CitySelected = "All", 16, 4 )
+VAR Nights = IF ( WeekSelected = 0, 56, 7 )
+VAR BaseCost =
+    IF ( BandSelected = "All" || BandSelected = "00-04", 2300 * Stores * Nights, 0 )
+VAR NightOrdersAllGroups =
+    CALCULATE ( [Night Orders], ALL ( dim_customer[experiment_group] ) )
+RETURN
+    IF (
+        GroupSelected = "All",
+        BaseCost,
+        BaseCost * DIVIDE ( [Night Orders], NightOrdersAllGroups )
+    )
+
+Contribution Margin = [Margin Pre-Store] - [Night Store Cost]
+
+Margin per Order = DIVIDE ( [Contribution Margin], [Orders] )
+
+Customers = DISTINCTCOUNT ( fact_orders[customer_id] )
+
+Repeat Customers =
+COUNTROWS (
+    FILTER (
+        ADDCOLUMNS (
+            VALUES ( fact_orders[customer_id] ),
+            "@n", CALCULATE ( COUNTROWS ( fact_orders ) )
+        ),
+        [@n] >= 2
+    )
+)
+
+Repeat Rate % = DIVIDE ( [Repeat Customers], [Customers] )
+
+Assigned Users = DISTINCTCOUNT ( dim_customer[customer_id] )
+
+Night Orders per Assigned User = DIVIDE ( [Night Orders], [Assigned Users] )
+
+Day Orders per Assigned User = DIVIDE ( [Day Orders], [Assigned Users] )
+
+Margin per Assigned User = DIVIDE ( [Contribution Margin], [Assigned Users] )
+
+-- For the experiment page, put dim_customer[experiment_group] on the axis of a bar chart
+-- with [Night Orders per Assigned User]. Expected: free_delivery 0.7467, control 0.6501.
+-- Lift is in experiment_summary.csv / experiment_weekly.csv (pre-computed with CIs),
+-- because a lift measure needs the control value as a fixed baseline:
+Night Lift vs Control % =
+VAR CurrentValue = [Night Orders per Assigned User]
+VAR ControlValue =
+    CALCULATE (
+        [Night Orders per Assigned User],
+        dim_customer[experiment_group] = "control",
+        ALL ( dim_customer[experiment_group] )
+    )
+RETURN
+    DIVIDE ( CurrentValue, ControlValue ) - 1
+
+-- Formatting: set % measures to Percentage (1 decimal), money measures to
+-- custom format ₹#,##0.00 , Orders/Customers to #,##0.
+-- Check values with no slicers selected:
+-- Orders 173,726 | Night Orders 29,343 | AOV 558.37 (all hours)
+-- With hour_band = 00-04: Margin per Order = -21.52, AOV = 475.08, On-Time % = 80.3%, Repeat Rate % = 85.7%
+-- With hour_band = 00-04 and city = Hyderabad: Margin per Order = -52.14

@@ -1,0 +1,38 @@
+POWER QUERY (M) — OPTIONAL: clean raw orders.csv inside Power BI
+Use this only if you want to refresh from the RAW official orders.csv.
+The supplied data/fact_orders.csv is already cleaned; that is the recommended route.
+In Power BI: Get Data > Blank Query > Advanced Editor, paste, change the file path.
+
+let
+    Source = Csv.Document(File.Contents("C:\Zippto\orders.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.None]),
+    Headers = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+    // Prefer the app (IST) copy when an order_id appears twice, then dedupe by order_id
+    Sorted = Table.Sort(Headers, {{"order_id", Order.Ascending}, {"source_system", Order.Ascending}}),
+    Deduped = Table.Distinct(Sorted, {"order_id"}),
+    NoTest = Table.SelectRows(Deduped, each [is_test] = "False"),
+    Delivered = Table.SelectRows(NoTest, each [status] = "DELIVERED"),
+    CityClean = Table.AddColumn(Delivered, "city_clean", each
+        let c = Text.Lower(Text.Trim([city])) in
+        if c = "bengaluru" or c = "bangalore" or c = "blr" then "Bengaluru"
+        else if c = "mumbai" or c = "bombay" then "Mumbai"
+        else if c = "gurugram" or c = "gurgaon" then "Gurugram"
+        else "Hyderabad"),
+    // legacy_pos rows end in Z = UTC, add 5h30m to get IST. App rows are already IST.
+    TsIst = Table.AddColumn(CityClean, "created_at_ist", each
+        if Text.EndsWith([created_at], "Z")
+        then DateTime.FromText(Text.Replace(Text.Replace([created_at], "T", " "), "Z", "")) + #duration(0, 5, 30, 0)
+        else DateTime.FromText([created_at]), type datetime),
+    HourIst = Table.AddColumn(TsIst, "hour_ist", each Time.Hour(DateTime.Time([created_at_ist])), Int64.Type),
+    DayNight = Table.AddColumn(HourIst, "day_night", each if [hour_ist] <= 3 then "Night" else "Day"),
+    SinceLaunch = Table.AddColumn(DayNight, "since_launch", each [created_at_ist] >= #datetime(2026, 9, 28, 0, 0, 0), type logical)
+in
+    SinceLaunch
+
+Notes:
+- Refunds: filter status = "REFUNDED" in a separate query, strip "-R" from order_id,
+  and merge back to the delivered order to attribute refunds to the original order.
+  The supplied fact_orders.csv already has refund_gmv_linked and net_gmv columns.
+- Rider cost, net revenue and margin_pre_store are pre-computed columns in
+  fact_orders.csv; in a raw refresh, merge cost_rider_by_hour on hour_ist and add:
+  net_revenue = 0.22 * (gmv - discount) + delivery_fee
+  margin_pre_store = net_revenue - rider_cost - 7

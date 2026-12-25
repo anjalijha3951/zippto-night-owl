@@ -1,0 +1,7 @@
+{
+  "name": "Zippto Night Owl",
+  "dataColors": ["#12355B", "#0E7C7B", "#E4572E", "#F2A104", "#6B7280", "#7FB3D5"],
+  "background": "#FFFFFF",
+  "foreground": "#17202A",
+  "tableAccent": "#12355B"
+}

@@ -1,0 +1,9 @@
+issue,rows_affected,fix
+Raw rows,340249,Starting point
+Duplicates by order_id,3702,"Dedupe by order_id, prefer app copy"
+UTC timestamps,102224,Add 5h30m to legacy_pos Z rows
+Non-canonical city spellings,102359,Map 13 values to 4 cities
+Test orders unique,900,Exclude is_test
+Refunds clean,10005,Link -R rows to original order
+Cancelled clean,8661,Exclude from delivered answers
+Clean delivered,316981,Analysis base
